@@ -1,0 +1,2 @@
+numpy
+pyarrow==26.0.0
