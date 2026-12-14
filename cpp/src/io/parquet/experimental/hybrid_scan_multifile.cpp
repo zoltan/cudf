@@ -435,6 +435,11 @@ table_with_metadata hybrid_scan_multifile::materialize_all_columns_chunk()
 
 bool hybrid_scan_multifile::has_next_table_chunk() { return _impl->has_next_table_chunk(); }
 
+std::size_t hybrid_scan_multifile::next_table_chunk_row_count()
+{
+  return _impl->next_table_chunk_row_count();
+}
+
 std::vector<std::vector<std::vector<size_type>>> hybrid_scan_multifile::construct_row_group_passes(
   read_columns_mode columns_mode,
   std::span<std::vector<size_type> const> row_group_indices,
@@ -504,3 +509,13 @@ std::vector<std::vector<size_type>> hybrid_scan_multifile::filter_row_groups_wit
 }
 
 }  // namespace cudf::io::parquet::experimental
+
+namespace cudf::io::parquet::experimental {
+std::optional<std::vector<encoded_page_view>> hybrid_scan_multifile::prepare_encoded_pages(
+  std::span<std::vector<size_type> const> groups,
+  std::span<cudf::device_span<uint8_t const> const> chunks,
+  parquet_reader_options const& options, cuda::stream_ref stream, cudf::memory_resources mr)
+{
+  return _impl->prepare_encoded_pages(groups, chunks, options, stream, mr);
+}
+}

@@ -189,8 +189,27 @@ class hybrid_scan_multifile_metadata {
  * eventually move to `hybrid_scan.hpp` and the existing single-file reader (`hybrid_scan_reader`)
  * will become its subclass. Only keeping this separate here for now to reduce noise.
  */
+struct encoded_page_view {
+  uint8_t const* data{};
+  uint64_t bytes{};
+  uint8_t const* dictionary{};
+  uint64_t dictionary_bytes{};
+  uint64_t row_start{};
+  int32_t rows{}, column{}, encoding{}, physical_type{}, dictionary_entries{};
+  cudf::type_id decoded_type{cudf::type_id::EMPTY};
+};
+
 class hybrid_scan_multifile {
  public:
+  // Experimental borrowed pages after decompression, before decoded allocation.
+  // Complete consumer work before the next reader operation or destruction.
+  // nullopt means unsupported layout; caller may materialize the same batch.
+  std::optional<std::vector<encoded_page_view>> prepare_encoded_pages(
+    std::span<std::vector<size_type> const> groups,
+    std::span<cudf::device_span<uint8_t const> const> chunks,
+    parquet_reader_options const& options, cuda::stream_ref stream,
+    cudf::memory_resources mr);
+
   /**
    * @brief Constructor for the multi-file experimental Parquet reader
    *
@@ -732,6 +751,17 @@ class hybrid_scan_multifile {
    * @return Boolean indicating if there is any data left to read
    */
   [[nodiscard]] bool has_next_table_chunk();
+
+  /**
+   * @brief Number of input rows in the next table chunk, before row filtering.
+   *
+   * Prepares the next chunk like `has_next_table_chunk()` without consuming it.
+   * Returns zero for an empty chunk or when no chunks remain. Counts rows after
+   * metadata pruning and row-range selection, before AST or row-mask filtering.
+   * Intended for all-columns chunked reads and input statistics independent of
+   * the returned table's cardinality.
+   */
+  [[nodiscard]] std::size_t next_table_chunk_row_count();
 
  private:
   std::unique_ptr<hybrid_scan::detail::hybrid_scan_reader_impl> _impl;

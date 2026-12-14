@@ -129,7 +129,7 @@ class reader_impl {
   /**
    * @brief The enum indicating whether the data sources are read all at once or chunk by chunk.
    */
-  enum class read_mode { READ_ALL, CHUNKED_READ };
+  enum class read_mode { READ_ALL, CHUNKED_READ, ENCODED_PAGES };
 
   /**
    * @brief Perform the necessary data preprocessing for parsing file later on.

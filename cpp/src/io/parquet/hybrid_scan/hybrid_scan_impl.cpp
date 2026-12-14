@@ -962,6 +962,13 @@ bool hybrid_scan_reader_impl::has_next_table_chunk()
   return has_more_work() or is_first_output_chunk();
 }
 
+std::size_t hybrid_scan_reader_impl::next_table_chunk_row_count()
+{
+  if (!has_next_table_chunk() || !has_more_work()) { return 0; }
+  auto const& subpass = *_pass_itm_data->subpass;
+  return subpass.output_chunk_read_info[subpass.current_output_chunk].num_rows;
+}
+
 void hybrid_scan_reader_impl::reset_internal_state()
 {
   _file_itm_data     = file_intermediate_data{};
@@ -1488,3 +1495,40 @@ INSTANTIATE_HYBRID_SCAN_COLUMNS_APIS(read_columns_mode::ALL_COLUMNS)
 #undef INSTANTIATE_HYBRID_SCAN_COLUMNS_APIS
 
 }  // namespace cudf::io::parquet::hybrid_scan::detail
+
+namespace cudf::io::parquet::hybrid_scan::detail {
+std::optional<std::vector<experimental::encoded_page_view>> hybrid_scan_reader_impl::prepare_encoded_pages(
+  std::span<std::vector<size_type> const> groups,
+  std::span<cudf::device_span<uint8_t const> const> chunks,
+  parquet_reader_options const& options, cuda::stream_ref stream, cudf::memory_resources mr)
+{
+  CUDF_EXPECTS(!options.get_filter().has_value() && options.get_skip_rows() == 0 &&
+              !options.get_num_rows().has_value(), "Encoded pages require whole row groups");
+  prepare_materialization(read_mode::ENCODED_PAGES, read_columns_mode::ALL_COLUMNS,
+                          0, 0, groups, chunks, cudf::column_view{}, use_data_page_mask::NO,
+                          false, options, stream, mr);
+  std::vector<experimental::encoded_page_view> out;
+  if (!has_more_work()) return out;
+  auto& pass = *_pass_itm_data;
+  auto& subpass = *pass.subpass;
+  std::vector<PageInfo const*> dictionaries(pass.chunks.size(), nullptr);
+  for (auto const& p : cudf::host_span<PageInfo const>{pass.pages}) {
+    if (p.flags & parquet::detail::PAGEINFO_FLAGS_DICTIONARY) dictionaries[p.chunk_idx] = &p;
+  }
+  for (auto const& p : cudf::host_span<PageInfo const>{subpass.pages}) {
+    if (p.flags & parquet::detail::PAGEINFO_FLAGS_DICTIONARY) continue;
+    auto const& ch = pass.chunks[p.chunk_idx];
+    if (ch.max_level[parquet::detail::REPETITION] != 0 || ch.max_nesting_depth != 1 ||
+        !(p.flags & parquet::detail::PAGEINFO_FLAGS_V2) || p.num_nulls != 0) return std::nullopt;
+    auto const levels = p.lvl_bytes[0] + p.lvl_bytes[1];
+    CUDF_EXPECTS(levels >= 0 && levels <= p.uncompressed_page_size, "Invalid V2 levels");
+    auto const* d = dictionaries[p.chunk_idx];
+    out.push_back({p.page_data + levels, uint64_t(p.uncompressed_page_size - levels),
+                   d ? d->page_data : nullptr, d ? uint64_t(d->uncompressed_page_size) : 0,
+                   ch.start_row + p.chunk_row, p.num_rows, ch.src_col_index,
+                   int32_t(p.encoding), int32_t(ch.physical_type), d ? d->num_input_values : 0,
+                   _output_buffers[ch.src_col_index].type.id()});
+  }
+  return out;
+}
+}

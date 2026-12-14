@@ -383,6 +383,14 @@ void reader_impl::setup_next_subpass(read_mode mode)
     subpass.pages.host_to_device_async(_stream);
   }
 
+  // The consumer handles values; do not allocate decoded columns/levels.
+  if (mode == read_mode::ENCODED_PAGES) {
+    CUDF_EXPECTS(subpass.single_subpass, "Encoded pages require one subpass");
+    subpass.num_rows = pass.num_rows;
+    subpass.output_chunk_read_info.push_back({pass.skip_rows, pass.num_rows});
+    return;
+  }
+
   // since there is only ever 1 dictionary per chunk (the first page), do it at the
   // pass level.
   if (is_first_subpass) { build_string_dict_indices(); }
