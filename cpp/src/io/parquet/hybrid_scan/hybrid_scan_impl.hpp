@@ -16,6 +16,7 @@
 
 #include <cudf/io/detail/utils.hpp>
 #include <cudf/io/experimental/hybrid_scan.hpp>
+#include <cudf/io/experimental/hybrid_scan_multifile.hpp>
 #include <cudf/io/types.hpp>
 #include <cudf/utilities/memory_resource.hpp>
 
@@ -309,6 +310,8 @@ class hybrid_scan_reader_impl : public parquet::detail::reader_impl {
    */
   [[nodiscard]] bool has_next_table_chunk();
 
+  [[nodiscard]] std::size_t next_table_chunk_row_count();
+
   /**
    * @brief Materializes the next table chunk
    *
@@ -326,6 +329,15 @@ class hybrid_scan_reader_impl : public parquet::detail::reader_impl {
    */
   void update_row_mask_null_count(cudf::mutable_column_view& row_mask) const;
 
+
+  // Experimental borrowed pages after decompression, before decoded allocation.
+  // Complete consumer work before the next reader operation or destruction.
+  // nullopt means unsupported layout; caller may materialize the same batch.
+  std::optional<std::vector<experimental::encoded_page_view>> prepare_encoded_pages(
+    std::span<std::vector<size_type> const> groups,
+    std::span<cudf::device_span<uint8_t const> const> chunks,
+    parquet_reader_options const& options, cuda::stream_ref stream,
+    cudf::memory_resources mr);
  private:
   /**
    * @brief Populate the reader's `_options` config (and related members) from the user options.
